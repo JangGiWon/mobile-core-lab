@@ -1,0 +1,67 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile Core Lab · 단말 조회</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3f7;color:#132a43;font:15px/1.65 system-ui,sans-serif;word-break:keep-all}
+main,header div{max-width:1060px;margin:auto;padding:0 20px}header{background:#10283f;color:white;padding:16px 0}header b{font-size:21px;letter-spacing:-1px}header span{color:#8fe9d8;float:right;font:13px monospace;padding:9px 0}
+h1{font-size:clamp(24px,4vw,34px);letter-spacing:-1.3px;margin:25px 0 4px}p{margin:0 0 16px;color:#526780}
+section,article{background:white;border:1px solid #dce4ec;border-radius:16px;padding:22px;margin:15px 0}
+button,select{font:inherit;padding:9px 16px;border-radius:9px;border:1px solid #cfdae5;background:white;color:inherit;cursor:pointer}button:hover{background:#eaf3ff}button:disabled{opacity:.55;cursor:default}
+#run{background:#006958;color:white;border-color:#006958}.row{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+#status{margin-left:auto;font-weight:650;color:#006958}
+.map{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;text-align:center;padding:32px 0 22px}
+.node{background:#eff5fb;border:1px solid #d2e0f0;border-radius:12px;padding:15px 2px;font-size:13px}.node b{font-size:23px;display:block}
+#line{height:2px;background:#adc5d9;position:relative}#label{position:absolute;bottom:9px;left:0;width:100%;font:bold 16px monospace}#line small{display:block;padding-top:9px;color:#546984}
+#dot{position:absolute;top:-6px;left:0;background:#05987e;width:14px;height:14px;border-radius:100%;opacity:0}
+.grid{display:grid;grid-template-columns:1fr 1.25fr;gap:16px}article{margin:0;min-width:0}h2{font-size:18px;margin:0 0 14px}
+#steps button{width:100%;text-align:left;margin-bottom:7px;font-size:14px}#steps .active{border-color:#078b77;background:#e4f8f3;color:#006958}
+#note{min-height:76px;margin:12px 0 0}summary{cursor:pointer;color:#186582}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace;background:#f2f6fa;padding:12px;border-radius:8px}footer{margin:18px 0 32px;color:#536880;font-size:13px}
+@media(max-width:680px){.grid{grid-template-columns:1fr}.node{font-size:11px}section,article{padding:14px}#status{margin:0}.map{grid-template-columns:1fr 1.45fr 1fr}}
+</style>
+<header><div><b>Mobile Core Lab</b><span>LTE · Diameter · S13</span></div></header>
+<main><h1>이 단말은 망에 접속해도 될까?</h1>
+<p>접속을 관리하는 MME가 단말 정보를 보관하는 EIR에 기기 식별번호(IMEI)를 보내 상태를 확인합니다.</p>
+<section><div class="row"><label for="device">실습 단말</label><select id="device"><option>기기 A · 일반</option><option>기기 B · 분실 신고</option><option>기기 C · 관찰 대상</option></select><button id="run">조회 실행</button><span id="status" role="status">실습 준비 완료</span></div>
+<div class="map"><div class="node"><b>MME</b>접속 관리</div><div id="line"><span id="label">S13</span><i id="dot"></i><small>Diameter / TCP</small></div><div class="node"><b>EIR</b>단말 상태 조회</div></div>
+</section>
+<div class="grid"><article><h2>01　메시지 흐름</h2><div id="steps">조회 실행을 누르면 두 장비가 실제로 주고받은 메시지 네 개를 순서대로 재생합니다.</div><p id="note" aria-live="polite"></p><button id="again" hidden>기록 다시 보기</button></article>
+<article><h2>02　메시지 안쪽</h2><p id="hint">메시지 하나를 선택하면 장비가 주고받은 항목(AVP)을 볼 수 있습니다.</p><div id="details" hidden><strong id="head"></strong><pre id="avps"></pre><details><summary>전문가 보기 · 헤더와 원본 바이트</summary><pre id="raw"></pre></details></div></article></div>
+<footer>같은 조회 성공 코드가 나와도 기기 A와 B의 단말 상태는 다릅니다. 실제 접속 허용 여부는 망 정책에 따라 달라집니다.</footer></main>
+<script>
+const el=id=>document.getElementById(id);
+const titles=['지원 기능 알리기','공통 기능 확인','단말 번호 보내기','조회 결과 받기'];
+const notes=['MME가 자신을 소개하고 단말 상태 조회 기능을 지원한다고 알립니다.','EIR도 같은 기능을 지원합니다. 이제 단말 번호를 보낼 수 있습니다.','MME가 단말의 IMEI를 보냅니다. 이 번호는 가입자가 아닌 기기를 식별합니다.','2001은 조회가 성공했다는 뜻입니다. 단말 상태는 Equipment-Status에서 별도로 확인합니다.'];
+const hints=['Origin-Host는 메시지를 보낸 장비 이름입니다.','두 장비가 S13을 지원하면 Auth-Application-Id가 16777252로 일치합니다.','Terminal-Information 안에 IMEI가 들어 있습니다.','Equipment-Status 값은 0이면 허용, 1이면 금지, 2이면 관찰 대상입니다.'];
+let trace=[],timer;
+function show(i){
+ const m=trace[i],forward=i%2===0;
+ [...el('steps').children].forEach((b,k)=>b.classList.toggle('active',k===i));
+ el('label').textContent=forward?m.name+' →':'← '+m.name;
+ el('dot').getAnimations().forEach(a=>a.cancel());
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)el('dot').animate([{left:'0%',opacity:1},{left:'96%',opacity:1}],{direction:forward?'normal':'reverse',duration:950});
+ el('note').textContent=notes[i]; el('hint').textContent=hints[i];
+ el('head').textContent=m.name+' · '+(forward?'MME → EIR':'EIR → MME');
+ el('avps').textContent=JSON.stringify(m.avps,null,2);
+ el('raw').textContent='Command Code  '+m.command+'\nApplication ID  '+m.app+'\nHop-by-Hop  '+m.hop+'\nEnd-to-End  '+m.end+'\n\n'+m.hex;
+ el('details').hidden=false;
+ el('status').textContent=i===3?'조회 성공 · '+['허용','금지','관찰 대상'][m.avps['Equipment-Status']]:'기록 '+(i+1)+' / 4';
+}
+function play(i=0){clearTimeout(timer);show(i);if(i<3)timer=setTimeout(()=>play(i+1),2300)}
+el('again').onclick=()=>play();
+function clearTrace(){
+ clearTimeout(timer);el('steps').replaceChildren();el('again').hidden=el('details').hidden=true;
+ el('label').textContent='S13';el('note').textContent='';el('hint').textContent='조회를 실행하면 메시지의 세부 항목이 표시됩니다.';
+ el('status').textContent='조회 대기';trace=[];
+}
+el('device').onchange=clearTrace;
+el('run').onclick=async()=>{
+ clearTrace();el('run').disabled=el('device').disabled=true;el('status').textContent='장비 통신 중…';
+ try{
+ const res=await fetch('/run/'+el('device').selectedIndex,{method:'POST',headers:{'X-Mobile-Core-Lab':'1'}});
+ if(!res.ok)throw Error();
+ trace=await res.json();
+ trace.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m.name+'　'+titles[i];b.onclick=()=>{clearTimeout(timer);show(i)};el('steps').append(b)});
+ el('again').hidden=false;play();
+ }catch{el('status').textContent='통신 실패 · EIR 실행 상태를 확인하세요.'}
+ finally{el('run').disabled=el('device').disabled=false}
+};
+</script></html>

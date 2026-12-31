@@ -1,0 +1,9 @@
+services:
+  eir:
+    build: .
+    command: ["python", "lab.py", "eir"]
+  mme:
+    build: .
+    command: ["python", "lab.py", "mme"]
+    depends_on: [eir]
+    ports: ["127.0.0.1:8080:8080"]
