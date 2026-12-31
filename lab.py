@@ -119,7 +119,7 @@ def run():
             print(server.server_address[1],flush=True)
             if role == 'child':
                 def watch_parent():
-                    sys.stdin.buffer.read(1)
+                    os.read(sys.stdin.fileno(),1)  # a buffered read would hold a lock and abort exit
                     server.shutdown()
                 threading.Thread(target=watch_parent, daemon=True).start()
             server.serve_forever()

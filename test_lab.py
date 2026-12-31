@@ -207,7 +207,8 @@ class ProcessTest(unittest.TestCase):
 
     def assert_all_exit(self, p, seconds):
         # Both processes hold this pipe, so end of file means the child has exited too.
-        within(seconds,p.stderr.read)
+        errors = within(seconds,p.stderr.read)
+        self.assertNotIn(b'Fatal Python error',errors)
         p.wait(1)
 
     def test_child_exits_with_parent(self):
