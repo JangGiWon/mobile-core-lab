@@ -1,0 +1,15 @@
+{
+  "verify": "python -B -m unittest",
+  "verify_timeout": 60,
+  "verify_paths": ["*.py", "index.html"],
+  "rules": [
+    {
+      "name": "commit-push-pr",
+      "tools": "Bash|Monitor|PowerShell",
+      "pattern": "\\bgit\\b[^;&|\\n]*\\b(commit|push)\\b|\\bgh\\s+pr\\s+(create|merge)\\b",
+      "effect": "ask",
+      "message": "커밋, 푸시, PR은 사용자가 승인한 범위에서만 한다."
+    }
+  ],
+  "learning": { "enabled": true }
+}

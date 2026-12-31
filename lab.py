@@ -1,7 +1,10 @@
 """Run locally with python lab.py, or launch the two roles separately."""
+import http.client
 import http.server
 import json
+import os
 from pathlib import Path
+import signal
 import socket
 import socketserver
 import struct
@@ -12,6 +15,9 @@ import time
 import webbrowser
 
 import diameter as d
+
+PORT = 8080
+REUSE = os.name != 'nt'  # quick restart on Unix; on Windows it lets two labs share one port
 
 
 class EIR(socketserver.BaseRequestHandler):
@@ -32,6 +38,11 @@ class EIR(socketserver.BaseRequestHandler):
             sock.sendall(d.packet(324,body,ecr[12:20]))
         except (OSError, EOFError, ValueError, KeyError, struct.error):
             return
+
+
+class EIRServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = REUSE
+    daemon_threads = True  # open peer connections must not delay process exit
 
 
 class MME(http.server.BaseHTTPRequestHandler):
@@ -69,12 +80,42 @@ class MME(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class WebServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = REUSE
+
+
+def lab_running():
+    c = http.client.HTTPConnection('127.0.0.1',PORT,timeout=2)
+    try:
+        c.request('GET','/')
+        return b'<title>Mobile Core Lab' in c.getresponse().read(4096)
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
+
+
+def open_local():
+    try:
+        return WebServer(('127.0.0.1',PORT),MME)
+    except OSError:
+        if lab_running():
+            print('Mobile Core Lab이 이미 실행 중입니다. 실행 중인 화면을 엽니다.',flush=True)
+            webbrowser.open(f'http://127.0.0.1:{PORT}/')
+            return None
+        web = WebServer(('127.0.0.1',0),MME)
+        print(f'{PORT} 포트를 사용할 수 없어 {web.server_address[1]} 포트로 시작합니다.',flush=True)
+        return web
+
+
 def run():
+    signal.signal(signal.SIGTERM,signal.default_int_handler)  # PID 1 in a container ignores it otherwise
+    sys.stdout.reconfigure(errors='replace')
     role = sys.argv[1] if len(sys.argv)>1 else 'local'
     if role in ('eir','child'):
         host = '0.0.0.0' if role=='eir' else '127.0.0.1'
         port = 3868 if role=='eir' else 0
-        with socketserver.ThreadingTCPServer((host,port),EIR) as server:
+        with EIRServer((host,port),EIR) as server:
             print(server.server_address[1],flush=True)
             if role == 'child':
                 def watch_parent():
@@ -84,7 +125,10 @@ def run():
             server.serve_forever()
         return
     local = role=='local'
-    with http.server.ThreadingHTTPServer(('127.0.0.1' if local else '0.0.0.0', 8080),MME) as web:
+    web = open_local() if local else WebServer(('0.0.0.0',PORT),MME)
+    if web is None:
+        return
+    with web:
         child = None
         try:
             if local:
@@ -93,7 +137,8 @@ def run():
                 web.peer = ('127.0.0.1',int(child.stdout.readline()))
             else:
                 web.peer = ('eir',3868)
-            url = 'http://127.0.0.1:8080/'
+            url = f'http://127.0.0.1:{web.server_address[1]}/'
+            print('EIR %s:%d' % web.peer,flush=True)
             print(url,flush=True)
             if local:
                 webbrowser.open(url)

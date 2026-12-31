@@ -1,0 +1,55 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unittest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -B -W error -m unittest -v
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker compose up --build -d
+      - name: Query devices A, B and C
+        run: |
+          for device in 0 1 2; do
+            curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -X POST \
+              -H 'X-Mobile-Core-Lab: 1' "http://127.0.0.1:8080/run/$device" -o answer.json
+            python3 -c "import json; a = json.load(open('answer.json'))[3]['avps']; print(a); assert (a['Result-Code'], a['Equipment-Status']) == (2001, $device)"
+          done
+      - name: Each container stops within 2 seconds
+        run: |
+          for service in mme eir; do
+            id=$(docker compose ps -q "$service")
+            test "$(docker inspect -f '{{.State.Status}}' "$id")" = running
+            begin=$(date +%s%N)
+            docker compose stop "$service"
+            elapsed=$(( ($(date +%s%N) - begin) / 1000000 ))
+            echo "$service stopped in ${elapsed} ms" | tee -a "$GITHUB_STEP_SUMMARY"
+            test "$elapsed" -lt 2000
+            test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id")" = "exited 0"
+          done
+      - if: always()
+        run: |
+          docker compose logs
+          docker compose down
